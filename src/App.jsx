@@ -34,7 +34,7 @@ const PERSONA_ACTUAL = (typeof import.meta !== "undefined" && import.meta.env?.V
 
 const PERSONAS = {
   ariel: { nombre: "Ariel", pin: "1234", color: "#2563EB" },
-  cielo: { nombre: "Cielo", pin: "1234", color: "#8B5CF6" },
+  cielo: { nombre: "Cielo", pin: "1234", color: "#7C3AED" },
 };
 const persona = PERSONAS[PERSONA_ACTUAL] || PERSONAS.ariel;
 const personaKey = PERSONAS[PERSONA_ACTUAL] ? PERSONA_ACTUAL : "ariel";
@@ -123,7 +123,7 @@ function mesEnOffset(offset) {
   return `${MESES_ABREV[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-const fmt = (n) => (Number(n) || 0).toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
+const fmt = (n) => (Number(n) || 0).toLocaleString("es-AR", { style: "currency", currency: "ARS", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 // Valor de un cargo en un mes dado (igual que en el Panel de Control) —
 // respeta el mes de inicio: antes de eso, o después de terminar, no aparece.
@@ -488,7 +488,7 @@ export default function AppMovil() {
       tarjetaId,
       tipo: esCuotas ? "cuotas" : "recurrente",
       descripcion: cargo.nombre,
-      importe: String(esCuotas ? cargo.monto * cargo.cuotaTotal : cargo.monto),
+      importe: String(Math.round((esCuotas ? cargo.monto * cargo.cuotaTotal : cargo.monto) * 100) / 100),
       cuotas: esCuotas ? String(cargo.cuotaTotal) : "1",
       mesInicio: cargo.mesInicio || 0,
     });
@@ -511,7 +511,7 @@ export default function AppMovil() {
     if (!formCompra.descripcion.trim() || !formCompra.importe) return;
     const esCuotas = formCompra.tipo === "cuotas";
     const cuotaTotal = esCuotas ? Number(formCompra.cuotas) || 1 : null;
-    const montoPorMes = esCuotas ? Number(formCompra.importe) / cuotaTotal : Number(formCompra.importe);
+    const montoPorMes = Math.round((esCuotas ? Number(formCompra.importe) / cuotaTotal : Number(formCompra.importe)) * 100) / 100;
     const mesInicio = Number(formCompra.mesInicio) || 0;
 
     if (cargoEnEdicion) {
@@ -619,7 +619,7 @@ export default function AppMovil() {
     if (!porc) return;
     const s = sueldos[key];
     const anterior = montoDelMes(s.montosPorMes, mesIndex);
-    const nuevo = Math.round(anterior * (1 + porc / 100));
+    const nuevo = Math.round(anterior * (1 + porc / 100) * 100) / 100;
     const nuevosMontos = conMontoDesdeMes(s.montosPorMes, mesIndex, nuevo);
     const nuevosAumentos = { ...s.aumentosPorMes, [mesIndex]: { porc, anterior, nuevo } };
     setSueldos((prev) => ({ ...prev, [key]: { ...prev[key], montosPorMes: nuevosMontos, aumentosPorMes: nuevosAumentos } }));
@@ -722,7 +722,7 @@ export default function AppMovil() {
         className="fixed top-0 left-0 h-full w-72 z-50 bg-white transition-transform duration-300"
         style={{ transform: menuAbierto ? "translateX(0)" : "translateX(-100%)" }}
       >
-        <div className="text-white p-5" style={{ background: "#0D9488" }}>
+        <div className="text-white p-5" style={{ background: persona.color }}>
           <div className="flex items-center justify-between mb-1">
             <div className="flex items-center gap-2">
               <Home size={22} />
@@ -772,7 +772,7 @@ export default function AppMovil() {
       </aside>
 
       {/* Header */}
-      <header className="text-white sticky top-0 z-30" style={{ background: "#0D9488" }}>
+      <header className="text-white sticky top-0 z-30" style={{ background: persona.color }}>
         <div className="flex items-center gap-3 px-4 pt-3">
           <button onClick={() => setMenuAbierto(true)} className="h-10 w-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
             <Menu size={18} />
@@ -817,7 +817,7 @@ export default function AppMovil() {
       </header>
 
       {/* Contenido */}
-      <main className="p-4 pb-10">
+      <main className="p-4 pb-28">
         {cargando && seccionActiva !== "cooperativa" && <p className="text-center text-sm text-slate-400 py-10">Cargando datos...</p>}
 
         {!cargando && seccionActiva === "dashboard" && (
@@ -836,9 +836,24 @@ export default function AppMovil() {
               const gastosMes = sumaTarjetasDelMes + sumaGastosFijos;
 
               const ahorroMes = ingresosMes - gastosMes;
+              const pagadoMes = gastosMensuales
+                .filter((g) => g.pagado)
+                .reduce((acc, g) => acc + (g.esTarjeta ? totalTarjetaEnMes(cargosPorTarjeta[g.tarjetaId], mesIndex) : g.monto), 0);
+              const pctPagado = gastosMes > 0 ? Math.min(100, (pagadoMes / gastosMes) * 100) : 0;
 
               return (
                 <div className="bg-white rounded-3xl p-5">
+                  <div className="rounded-2xl p-4 mb-5" style={{ background: `${persona.color}14` }}>
+                    <p className="text-sm text-slate-600">Este mes llevás pagado</p>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-4xl font-bold" style={{ color: persona.color }}>{Math.round(pctPagado)}%</span>
+                      <span className="text-xs text-slate-600">{fmt(pagadoMes)} de {fmt(gastosMes)}</span>
+                    </div>
+                    <div className="h-3 rounded-full bg-white/80 overflow-hidden mt-2 mb-2">
+                      <div className="h-full rounded-full" style={{ width: `${pctPagado}%`, background: persona.color }} />
+                    </div>
+                    <p className="text-sm text-slate-700">Te falta pagar <b>{fmt(Math.max(gastosMes - pagadoMes, 0))}</b></p>
+                  </div>
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
                       <div className="h-9 w-9 rounded-xl flex items-center justify-center" style={{ background: "#DCFCE7" }}>
@@ -957,7 +972,7 @@ export default function AppMovil() {
                 {formCompra.tipo === "cuotas" ? "Importe Total" : "Monto mensual"}
               </label>
               <input
-                type="number"
+                type="number" step="any" inputMode="decimal"
                 value={formCompra.importe}
                 onChange={(e) => setFormCompra({ ...formCompra, importe: e.target.value })}
                 placeholder="0"
@@ -1214,7 +1229,7 @@ export default function AppMovil() {
                         <button
                           onClick={() => togglePagado(g.id)}
                           className="h-6 w-6 rounded-full flex items-center justify-center shrink-0"
-                          style={g.pagado ? { background: "#0D9488" } : { border: "2px solid #E2E8F0" }}
+                          style={g.pagado ? { background: persona.color } : { border: "2px solid #E2E8F0" }}
                         >
                           {g.pagado && <span className="text-white text-xs">✓</span>}
                         </button>
@@ -1269,7 +1284,7 @@ export default function AppMovil() {
                     {editandoSueldo === key ? (
                       <input
                         autoFocus
-                        type="number"
+                        type="number" step="any" inputMode="decimal"
                         defaultValue={montoDelMes(s.montosPorMes, mesIndex)}
                         onBlur={(e) => {
                           const n = Number(e.target.value);
@@ -1356,7 +1371,7 @@ export default function AppMovil() {
                       {editandoIngresoExtra === `${ig.id}:monto` ? (
                         <input
                           autoFocus
-                          type="number"
+                          type="number" step="any" inputMode="decimal"
                           defaultValue={ig.monto}
                           onBlur={(e) => {
                             const n = Number(e.target.value);
@@ -1416,7 +1431,7 @@ export default function AppMovil() {
 
               <label className="block text-sm text-slate-600 mb-2">Monto mensual</label>
               <input
-                type="number"
+                type="number" step="any" inputMode="decimal"
                 value={formIngreso.monto}
                 onChange={(e) => setFormIngreso({ ...formIngreso, monto: e.target.value })}
                 placeholder="0"
@@ -1491,7 +1506,7 @@ export default function AppMovil() {
                     <button
                       onClick={() => toggleItemCoop(item)}
                       className="h-6 w-6 rounded-full flex items-center justify-center shrink-0"
-                      style={item.comprado ? { background: "#0D9488" } : { border: "2px solid #E2E8F0" }}
+                      style={item.comprado ? { background: persona.color } : { border: "2px solid #E2E8F0" }}
                       aria-label={item.comprado ? "Marcar como pendiente" : "Marcar como comprado"}
                     >
                       {item.comprado && <span className="text-white text-xs">✓</span>}
@@ -1587,6 +1602,48 @@ export default function AppMovil() {
           </div>
         )}
       </main>
+
+      {/* Barra de botones abajo: acceso rápido con el pulgar */}
+      <nav
+        className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 flex items-end px-1"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        {[
+          { id: "dashboard", label: "Inicio", icon: LayoutDashboard },
+          { id: "gastos", label: "Gastos", icon: ListChecks },
+          { id: "carga", label: "Cargar", icon: Plus, central: true },
+          { id: "tarjetas", label: "Tarjetas", icon: CreditCard },
+          { id: "cooperativa", label: "Coop.", icon: ShoppingCart },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const activa = seccionActiva === tab.id;
+          if (tab.central) {
+            return (
+              <div key={tab.id} className="flex-1 flex justify-center">
+                <button
+                  onClick={() => setSeccionActiva(tab.id)}
+                  aria-label="Cargar compra"
+                  className="h-14 w-14 -mt-6 mb-2 rounded-full text-white flex items-center justify-center shadow-lg border-4 border-slate-50"
+                  style={{ background: persona.color }}
+                >
+                  <Icon size={24} />
+                </button>
+              </div>
+            );
+          }
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setSeccionActiva(tab.id)}
+              className="flex-1 flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold"
+              style={{ color: activa ? persona.color : "#475569" }}
+            >
+              <Icon size={22} />
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }
