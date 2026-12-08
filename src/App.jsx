@@ -130,7 +130,11 @@ const fmt = (n) => (Number(n) || 0).toLocaleString("es-AR", { style: "currency",
 function valorCargoEnMes(cargo, mesIndex) {
   const inicio = cargo.mesInicio || 0;
   if (mesIndex < inicio) return null;
-  if (cargo.cuotaTotal == null) return cargo.monto;
+  if (cargo.cuotaTotal == null) {
+    // Recurrente: si ese mes tiene un monto propio, se usa; si no, el monto base.
+    const ajuste = cargo.ajustes && cargo.ajustes[mesIndex];
+    return ajuste != null ? ajuste : cargo.monto;
+  }
   return mesIndex < inicio + cargo.cuotaTotal ? cargo.monto : null;
 }
 
@@ -198,7 +202,13 @@ export default function AppMovil() {
   // "Pagado" es por mes: viene de la tabla pagos_mensuales (gasto_id + mes_index), no del gasto en sí.
   const [pagosPorMes, setPagosPorMes] = useState({}); // { "gastoId:mesIndex": true/false }
   const gastosMensuales = useMemo(
-    () => gastosBase.map((g) => ({ ...g, pagado: !!pagosPorMes[`${g.id}:${mesIndex}`] })),
+    () =>
+      gastosBase.map((g) => ({
+        ...g,
+        // Si ese mes tiene un monto propio (incluso 0) se usa ese; si no, el monto habitual.
+        monto: g.ajustes && g.ajustes[mesIndex] != null ? g.ajustes[mesIndex] : g.monto,
+        pagado: !!pagosPorMes[`${g.id}:${mesIndex}`],
+      })),
     [gastosBase, pagosPorMes, mesIndex]
   );
   const [categorias, setCategorias] = useState([]);
@@ -284,11 +294,17 @@ export default function AppMovil() {
         setCategorias((cats || []).map((c) => ({ id: c.id, nombre: c.nombre, color: c.color })));
 
         const { data: cargosDb } = await supabase.from("cargos_tarjeta").select("*").order("orden");
+        const { data: ajustesDb } = await supabase.from("cargos_ajustes_mes").select("cargo_id, mes_index, monto");
+        const ajustesPorCargo = {};
+        (ajustesDb || []).forEach((a) => {
+          if (!ajustesPorCargo[a.cargo_id]) ajustesPorCargo[a.cargo_id] = {};
+          ajustesPorCargo[a.cargo_id][a.mes_index] = Number(a.monto);
+        });
         const agrupados = {};
         listaTarjetas.forEach((t) => (agrupados[t.id] = []));
         (cargosDb || []).forEach((c) => {
           if (!agrupados[c.tarjeta_id]) agrupados[c.tarjeta_id] = [];
-          agrupados[c.tarjeta_id].push({ id: c.id, nombre: c.nombre, monto: Number(c.monto), cuotaTotal: c.cuota_total, mesInicio: Number.isFinite(Number(c.mes_inicio)) ? Number(c.mes_inicio) : 0 });
+          agrupados[c.tarjeta_id].push({ id: c.id, nombre: c.nombre, monto: Number(c.monto), cuotaTotal: c.cuota_total, mesInicio: Number.isFinite(Number(c.mes_inicio)) ? Number(c.mes_inicio) : 0, ajustes: ajustesPorCargo[c.id] || {} });
         });
         setCargosPorTarjeta(agrupados);
 
@@ -317,6 +333,13 @@ export default function AppMovil() {
           if (!error) listaGastos = [...listaGastos, ...nuevasFilas];
         }
 
+        const { data: ajustesGastosDb } = await supabase.from("gastos_ajustes_mes").select("gasto_id, mes_index, monto");
+        const ajustesPorGasto = {};
+        (ajustesGastosDb || []).forEach((a) => {
+          if (!ajustesPorGasto[a.gasto_id]) ajustesPorGasto[a.gasto_id] = {};
+          ajustesPorGasto[a.gasto_id][a.mes_index] = Number(a.monto);
+        });
+
         setGastosMensuales(
           listaGastos.map((g) => ({
             id: g.id,
@@ -326,6 +349,7 @@ export default function AppMovil() {
             tarjetaId: g.tarjeta_id,
             categoriaId: g.categoria_id,
             pagado: g.pagado,
+            ajustes: ajustesPorGasto[g.id] || {},
           }))
         );
 
@@ -488,7 +512,7 @@ export default function AppMovil() {
       tarjetaId,
       tipo: esCuotas ? "cuotas" : "recurrente",
       descripcion: cargo.nombre,
-      importe: String(Math.round((esCuotas ? cargo.monto * cargo.cuotaTotal : cargo.monto) * 100) / 100),
+      importe: String(Math.round((esCuotas ? cargo.monto * cargo.cuotaTotal : (valorCargoEnMes(cargo, mesIndex) ?? cargo.monto)) * 100) / 100),
       cuotas: esCuotas ? String(cargo.cuotaTotal) : "1",
       mesInicio: cargo.mesInicio || 0,
     });
@@ -518,7 +542,22 @@ export default function AppMovil() {
       // ---- Editar un cargo ya cargado ----
       const { tarjetaId: tarjetaOriginal, cargoId } = cargoEnEdicion;
       const tarjetaDestino = formCompra.tarjetaId;
-      const actualizado = { id: cargoId, nombre: formCompra.descripcion.trim(), monto: montoPorMes, cuotaTotal, mesInicio };
+      const original = (cargosPorTarjeta[tarjetaOriginal] || []).find((c) => c.id === cargoId);
+      // Recurrente que sigue siendo recurrente: el importe nuevo vale SOLO para el mes que se está mirando.
+      const soloEsteMes = !!original && original.cuotaTotal == null && cuotaTotal == null;
+      const montoBase = soloEsteMes ? original.monto : montoPorMes;
+      const ajustesNuevos = soloEsteMes ? { ...(original.ajustes || {}) } : {};
+      let consultaAjuste = null;
+      if (soloEsteMes) {
+        if (montoPorMes === original.monto) {
+          delete ajustesNuevos[mesIndex];
+          consultaAjuste = supabase.from("cargos_ajustes_mes").delete().eq("cargo_id", cargoId).eq("mes_index", mesIndex);
+        } else {
+          ajustesNuevos[mesIndex] = montoPorMes;
+          consultaAjuste = supabase.from("cargos_ajustes_mes").upsert({ cargo_id: cargoId, mes_index: mesIndex, monto: montoPorMes, updated_at: new Date().toISOString() });
+        }
+      }
+      const actualizado = { id: cargoId, nombre: formCompra.descripcion.trim(), monto: montoBase, cuotaTotal, mesInicio, ajustes: ajustesNuevos };
 
       setCargosPorTarjeta((prev) => {
         const siguiente = { ...prev };
@@ -543,6 +582,16 @@ export default function AppMovil() {
         setErrorGuardarCompra(true);
         setTimeout(() => setErrorGuardarCompra(false), 2600);
         return;
+      }
+
+      if (consultaAjuste) {
+        const { error: errorAjuste } = await consultaAjuste;
+        if (errorAjuste) {
+          console.error("Error guardando el monto del mes:", errorAjuste);
+          setErrorGuardarCompra(true);
+          setTimeout(() => setErrorGuardarCompra(false), 2600);
+          return;
+        }
       }
 
       setCargoEnEdicion(null);
@@ -1108,7 +1157,7 @@ export default function AppMovil() {
                       const cuotaActual = Math.min(mesIndex - mesInicioCargo + 1, cuotaTotal);
                       const progresoPct = Math.min((cuotaActual / cuotaTotal) * 100, 100);
                       const esRecurrente = cuotaTotal >= 100;
-                      const totalCargo = esRecurrente ? c.monto : c.monto * cuotaTotal;
+                      const totalCargo = c.cuotaTotal == null ? (valorCargoEnMes(c, mesIndex) ?? c.monto) : (esRecurrente ? c.monto : c.monto * cuotaTotal);
                       return (
                         <div key={c.id} className="px-5 py-4 border-b border-slate-100 last:border-0">
                           <div className="flex items-center justify-between mb-1.5">
@@ -1134,7 +1183,7 @@ export default function AppMovil() {
                           </div>
                           <div className="flex items-center justify-between mb-2">
                             <span className="text-sm font-semibold" style={{ color: t.color }}>{cuotaActual}/{cuotaTotal}</span>
-                            <span className="text-sm font-bold text-slate-800">{fmt(c.monto)}/mes</span>
+                            <span className="text-sm font-bold text-slate-800">{fmt(valorCargoEnMes(c, mesIndex) ?? c.monto)}/mes</span>
                           </div>
                           <div className="h-2 bg-slate-100 rounded-full overflow-hidden mb-2">
                             <div className="h-full rounded-full" style={{ width: `${progresoPct}%`, background: t.color }} />
