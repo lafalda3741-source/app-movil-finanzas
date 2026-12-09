@@ -728,27 +728,35 @@ export default function AppMovil() {
             ))}
           </div>
 
-          <div className="grid grid-cols-3 gap-3 w-full">
-            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
+          {/* Teclado: botones redondos con número grande y letras chicas abajo */}
+          {(() => {
+            const LETRAS = { "1": "", "2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL", "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ", "0": "" };
+            const botonNumero = (d) => (
               <button
                 key={d}
                 onClick={() => ingresarDigito(d)}
-                className="h-16 rounded-2xl bg-slate-50 text-xl font-semibold text-slate-900 active:scale-95 transition-transform"
+                className="h-[72px] w-[72px] rounded-full border border-slate-200 flex flex-col items-center justify-center text-slate-900 active:scale-95 active:bg-slate-50 transition-transform"
+                aria-label={d}
               >
-                {d}
+                <span className="text-[28px] font-medium leading-none">{d}</span>
+                <span className="text-[10px] tracking-widest text-slate-400 mt-1 h-3 leading-3">{LETRAS[d]}</span>
               </button>
-            ))}
-            <div />
-            <button
-              onClick={() => ingresarDigito("0")}
-              className="h-16 rounded-2xl bg-slate-50 text-xl font-semibold text-slate-900 active:scale-95 transition-transform"
-            >
-              0
-            </button>
-            <button onClick={borrarDigito} className="h-16 rounded-2xl flex items-center justify-center text-slate-400">
-              <Delete size={20} />
-            </button>
-          </div>
+            );
+            return (
+              <div className="grid grid-cols-3 gap-y-3 justify-items-center w-full">
+                {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(botonNumero)}
+                <button
+                  onClick={borrarDigito}
+                  className="h-[72px] w-[72px] rounded-full border border-slate-200 flex items-center justify-center text-slate-400 active:scale-95 transition-transform"
+                  aria-label="Borrar"
+                >
+                  <Delete size={22} />
+                </button>
+                {botonNumero("0")}
+                <div />
+              </div>
+            );
+          })()}
 
           <p className="text-xs text-slate-400 mt-6">🔒 Acceso protegido</p>
         </div>
